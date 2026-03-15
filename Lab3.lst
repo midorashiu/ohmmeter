@@ -1,0 +1,219 @@
+                  2   $LIST
+0000              4   
+0000              5   org 0000H
+0000 0203EF       6      ljmp MyProgram
+0003              7      
+0003              8   ; Timer/Counter 2 overflow interrupt vector
+002B              9   org 0x002B
+002B 0203D7      10            ljmp Timer2_ISR
+002E             11   
+002E             12   ; These register definitions needed by 'math32.inc'
+0030             13   DSEG at 30H
+0030             14   x:   ds 4
+0034             15   y:   ds 4
+0038             16   bcd: ds 5
+003D             17   T2ov: ds 2 ; 16-bit timer 2 overflow (to measure the period of very slow signals)
+003F             18   
+0000             19   BSEG
+0000             20   mf: dbit 1
+0001             21   
+                570   $LIST
+                 23   $LIST
+02C4             25   
+02C4             26   cseg
+02C4             27   ; These 'equ' must match the hardware wiring
+02C4             28   LCD_RS equ P3.2
+02C4             29   ;LCD_RW equ PX.X ; Not used in this code, connect the pin to GND
+02C4             30   LCD_E  equ P3.3
+02C4             31   LCD_D4 equ P3.4
+02C4             32   LCD_D5 equ P3.5
+02C4             33   LCD_D6 equ P3.6
+02C4             34   LCD_D7 equ P3.7
+02C4             35   
+                 37   	$LIST
+037D             39   
+037D             40   ;                     1234567890123456    <- This helps determine the location of the counter
+037D 5220286F    41   Initial_Message:  db 'R (ohms):      ', 0
+     686D7329
+     3A202020
+     20202000
+038D 4E6F2073    42   No_Signal_Str:    db 'No signal      ', 0
+     69676E61
+     6C202020
+     20202000
+039D             43   
+039D             44   ; Sends 10-digit BCD number in bcd to the LCD
+039D             45   Display_10_digit_BCD:
+039D C000        46            push ar0
+039F A83C        46            mov r0, bcd+4
+03A1 120367      46            lcall ?Display_BCD
+03A4 D000        46            pop ar0
+03A6 C000        47            push ar0
+03A8 A83B        47            mov r0, bcd+3
+03AA 120367      47            lcall ?Display_BCD
+03AD D000        47            pop ar0
+03AF C000        48            push ar0
+03B1 A83A        48            mov r0, bcd+2
+03B3 120367      48            lcall ?Display_BCD
+03B6 D000        48            pop ar0
+03B8 C000        49            push ar0
+03BA A839        49            mov r0, bcd+1
+03BC 120367      49            lcall ?Display_BCD
+03BF D000        49            pop ar0
+03C1 C000        50            push ar0
+03C3 A838        50            mov r0, bcd+0
+03C5 120367      50            lcall ?Display_BCD
+03C8 D000        50            pop ar0
+03CA 22          51            ret
+03CB             52   
+03CB             53   ;Initializes timer/counter 2 as a 16-bit timer
+03CB             54   InitTimer2:
+03CB 75C800      55            mov T2CON, #0 ; Stop timer/counter.  Set as timer (clock input is pin 22.1184MHz).
+03CE             56            ; Set the reload value on overflow to zero (just in case is not zero)
+03CE 75CB00      57            mov RCAP2H, #0
+03D1 75CA00      58            mov RCAP2L, #0
+03D4 D2AD        59            setb ET2
+03D6 22          60       ret
+03D7             61   
+03D7             62   Timer2_ISR:
+03D7 C2CF        63            clr TF2  ; Timer 2 doesn't clear TF2 automatically. Do it in ISR
+03D9 C0E0        64            push acc
+03DB 053D        65            inc T2ov+0
+03DD E53D        66            mov a, T2ov+0
+03DF 7002        67            jnz Timer2_ISR_done
+03E1 053E        68            inc T2ov+1
+03E3             69   Timer2_ISR_done:
+03E3 D0E0        70            pop acc
+03E5 32          71            reti
+03E6             72   
+03E6             73   ;---------------------------------;
+03E6             74   ; Hardware initialization         ;
+03E6             75   ;---------------------------------;
+03E6             76   Initialize_All:
+03E6 1203CB      77       lcall InitTimer2
+03E9 12032B      78       lcall LCD_4BIT ; Initialize LCD
+03EC D2AF        79       setb EA
+03EE 22          80            ret
+03EF             81   
+03EF             82   ;---------------------------------;
+03EF             83   ; Main program loop               ;
+03EF             84   ;---------------------------------;
+03EF             85   MyProgram:
+03EF             86       ; Initialize the hardware:
+03EF 75817F      87       mov SP, #7FH
+03F2 1203E6      88       lcall Initialize_All
+03F5 D280        89       setb P0.0 ; Pin is used as input
+03F7             90   
+03F7 C0E0        91            push acc
+03F9 7401        91            mov a, #1
+03FB 14          91            dec a
+03FC 120362      91            lcall ?Set_Cursor_1 ; Select column and row
+03FF D0E0        91            pop acc
+0401 C083        92            push dph
+0403 C082        92            push dpl
+0405 C0E0        92            push acc
+0407 90037D      92            mov dptr, #Initial_Message
+040A 120355      92            lcall ?Send_Constant_String
+040D D0E0        92            pop acc
+040F D082        92            pop dpl
+0411 D083        92            pop dph
+0413             93       
+0413             94   forever:
+0413             95       ; synchronize with rising edge of the signal applied to pin P0.0
+0413 C2CA        96       clr TR2 ; Stop timer 2
+0415 75CC00      97       mov TL2, #0
+0418 75CD00      98       mov TH2, #0
+041B 753D00      99       mov T2ov+0, #0
+041E 753E00     100       mov T2ov+1, #0
+0421 C2CF       101       clr TF2
+0423 D2CA       102       setb TR2
+0425            103   synch1:
+0425 E53E       104            mov a, T2ov+1
+0427 54FE       105            anl a, #0xfe
+0429 7034       106            jnz no_signal ; If the count is larger than 0x01ffffffff*45ns=1.16s, we assume there is no signal
+042B 2080F7     107       jb P0.0, synch1
+042E            108   synch2:    
+042E E53E       109            mov a, T2ov+1
+0430 54FE       110            anl a, #0xfe
+0432 702B       111            jnz no_signal
+0434 3080F7     112       jnb P0.0, synch2
+0437            113       
+0437            114       ; Measure the period of the signal applied to pin P0.0
+0437 C2CA       115       clr TR2
+0439 75CC00     116       mov TL2, #0
+043C 75CD00     117       mov TH2, #0
+043F 753D00     118       mov T2ov+0, #0
+0442 753E00     119       mov T2ov+1, #0
+0445 C2CF       120       clr TF2
+0447 D2CA       121       setb TR2 ; Start timer 2
+0449            122   measure1:
+0449 E53E       123            mov a, T2ov+1
+044B 54FE       124            anl a, #0xfe
+044D 7010       125            jnz no_signal 
+044F 2080F7     126       jb P0.0, measure1
+0452            127   measure2:    
+0452 E53E       128            mov a, T2ov+1
+0454 54FE       129            anl a, #0xfe
+0456 7007       130            jnz no_signal
+0458 3080F7     131       jnb P0.0, measure2
+045B C2CA       132       clr TR2 ; Stop timer 2, [T2ov+1, T2ov+0, TH2, TL2] * 45.21123ns is the period
+045D            133   
+045D 801F       134            sjmp skip_this
+045F            135   no_signal:       
+045F C0E0       136            push acc
+0461 7401       136            mov a, #1
+0463 14         136            dec a
+0464 120360     136            lcall ?Set_Cursor_2 ; Select column and row
+0467 D0E0       136            pop acc
+0469 C083       137            push dph
+046B C082       137            push dpl
+046D C0E0       137            push acc
+046F 90038D     137            mov dptr, #No_Signal_Str
+0472 120355     137            lcall ?Send_Constant_String
+0475 D0E0       137            pop acc
+0477 D082       137            pop dpl
+0479 D083       137            pop dph
+047B 020413     138       ljmp forever ; Repeat! 
+047E            139   skip_this:
+047E            140   
+047E            141            ; Make sure [T2ov+1, T2ov+2, TH2, TL2]!=0
+047E E5CC       142            mov a, TL2
+0480 45CD       143            orl a, TH2
+0482 453D       144            orl a, T2ov+0
+0484 453E       145            orl a, T2ov+1
+0486 60D7       146            jz no_signal
+0488            147            ; Using integer math, convert the period to frequency:
+0488 85CC30     148            mov x+0, TL2
+048B 85CD31     149            mov x+1, TH2
+048E 853D32     150            mov x+2, T2ov+0
+0491 853E33     151            mov x+3, T2ov+1
+0494 75342D     152            mov y+0, #low (45 % 0x10000) 
+0497 753500     152            mov y+1, #high(45 % 0x10000) 
+049A 753600     152            mov y+2, #low (45 / 0x10000) 
+049D 753700     152            mov y+3, #high(45 / 0x10000)  ; One clock pulse is 1/22.1184MHz=45.21123ns
+04A0 1201A8     153            lcall mul32
+04A3            154   
+04A3 753445     155            mov y+0, #low (69 % 0x10000) 
+04A6 753500     155            mov y+1, #high(69 % 0x10000) 
+04A9 753600     155            mov y+2, #low (69 / 0x10000) 
+04AC 753700     155            mov y+3, #high(69 / 0x10000) 
+04AF 120235     156       lcall div32
+04B2            157   
+04B2 7534D0     158            mov y+0, #low (2000 % 0x10000) 
+04B5 753507     158            mov y+1, #high(2000 % 0x10000) 
+04B8 753600     158            mov y+2, #low (2000 / 0x10000) 
+04BB 753700     158            mov y+3, #high(2000 / 0x10000) 
+04BE 120114     159       lcall sub32
+04C1            160   
+04C1            161            ; Convert the result to BCD and display on LCD
+04C1 C0E0       162            push acc
+04C3 7401       162            mov a, #1
+04C5 14         162            dec a
+04C6 120360     162            lcall ?Set_Cursor_2 ; Select column and row
+04C9 D0E0       162            pop acc
+04CB 12002E     163            lcall hex2bcd
+04CE 12039D     164            lcall Display_10_digit_BCD
+04D1 020413     165       ljmp forever ; Repeat! 
+04D4            166       
+04D4            167   
+04D4            168   en

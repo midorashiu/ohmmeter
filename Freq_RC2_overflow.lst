@@ -1,0 +1,202 @@
+                  2   $LIST
+0000              4   
+0000              5   org 0000H
+0000 020189       6      ljmp MyProgram
+0003              7   
+0003              8   ; Timer/Counter 2 overflow interrupt vector
+002B              9   org 0x002B
+002B 020109      10            ljmp Timer2_ISR
+002E             11   
+002E             12   cseg
+002E             13   ; These 'equ' must match the hardware wiring
+002E             14   LCD_RS equ P3.2
+002E             15   ;LCD_RW equ PX.X ; Not used in this code, connect the pin to GND
+002E             16   LCD_E  equ P3.3
+002E             17   LCD_D4 equ P3.4
+002E             18   LCD_D5 equ P3.5
+002E             19   LCD_D6 equ P3.6
+002E             20   LCD_D7 equ P3.7
+002E             21   
+                 23   	$LIST
+00E7             25   
+00E7             26   ; In the 8051 we can define direct access variables starting at location 0x30 up to location 0x7F
+0030             27   dseg at 0x30
+0030             28   Timer2_overflow: ds 1 ; 8-bit overflow to measure the frequency of fast signals (over 65535Hz)
+0031             29   
+00E7             30   cseg
+00E7             31   ;                     1234567890123456    <- This helps determine the location of the counter
+00E7 46726571    32   Initial_Message:  db 'Frequency (Hz): ', 0
+     75656E63
+     79202848
+     7A293A20
+     00
+00F8             33   
+00F8             34   ; When using a 22.1184MHz crystal in fast mode
+00F8             35   ; one cycle takes 1.0/22.1184MHz = 45.21123 ns
+00F8             36   ; (tuned manually to get as close to 1s as possible)
+00F8 12004C      37   lcall Wait1s
+00FB             38   
+00FB             39   ;Initializes timer/counter 2 as a 16-bit counter
+00FB             40   InitTimer2:
+00FB 75C802      41            mov T2CON, #0b_0000_0010 ; Stop timer/counter.  Set as counter (clock input is pin T2).
+00FE             42            ; Set the reload value on overflow to zero (just in case is not zero)
+00FE 75CB00      43            mov RCAP2H, #0
+0101 75CA00      44            mov RCAP2L, #0
+0104 D290        45       setb P1.0 ; P1.0 is connected to T2.  Make sure it can be used as input.
+0106 D2AD        46       setb ET2
+0108 22          47       ret
+0109             48   
+0109             49   Timer2_ISR:
+0109 C2CF        50            clr TF2  ; Timer 2 doesn't clear TF2 automatically. Do it in ISR
+010B 0530        51            inc Timer2_overflow
+010D 32          52            reti
+010E             53   
+010E             54   ;Converts the hex number in Timer2_overflow-TH2-TL2 to BCD in R3-R2-R1-R0
+010E             55   hex2bcd:
+010E E4          56            clr a
+010F 7800        57       mov R0, #0  ;Set BCD result to 00000000 
+0111 7900        58       mov R1, #0
+0113 7A00        59       mov R2, #0
+0115 7B00        60       mov R3, #0
+0117 7C18        61       mov R4, #24 ;Loop counter.
+0119             62   
+0119             63   hex2bcd_loop:
+0119 E5CC        64       mov a, TL2 ;Shift TH0-TL0 left through carry
+011B 33          65       rlc a
+011C F5CC        66       mov TL2, a
+011E             67       
+011E E5CD        68       mov a, TH2
+0120 33          69       rlc a
+0121 F5CD        70       mov TH2, a
+0123             71   
+0123 E530        72       mov a, Timer2_overflow
+0125 33          73       rlc a
+0126 F530        74       mov Timer2_overflow, a
+0128             75         
+0128             76            ; Perform bcd + bcd + carry
+0128             77            ; using BCD numbers
+0128 E8          78            mov a, R0
+0129 38          79            addc a, R0
+012A D4          80            da a
+012B F8          81            mov R0, a
+012C             82            
+012C E9          83            mov a, R1
+012D 39          84            addc a, R1
+012E D4          85            da a
+012F F9          86            mov R1, a
+0130             87            
+0130 EA          88            mov a, R2
+0131 3A          89            addc a, R2
+0132 D4          90            da a
+0133 FA          91            mov R2, a
+0134             92            
+0134 EB          93            mov a, R3
+0135 3B          94            addc a, R3
+0136 D4          95            da a
+0137 FB          96            mov R3, a
+0138             97            
+0138 DCDF        98            djnz R4, hex2bcd_loop
+013A 22          99            ret
+013B            100   
+013B            101   ; Dumps the 8-digit packed BCD number in R2-R1-R0 into the LCD
+013B            102   DisplayBCD_LCD:
+013B            103            ; 8th digit:
+013B EB         104       mov a, R3
+013C C4         105       swap a
+013D 540F       106       anl a, #0FH
+013F 4430       107       orl a, #'0' ; convert to ASCII
+0141 12008B     108            lcall ?WriteData
+0144            109            ; 6th digit:
+0144 EB         110       mov a, R3
+0145 540F       111       anl a, #0FH
+0147 4430       112       orl a, #'0' ; convert to ASCII
+0149 12008B     113            lcall ?WriteData
+014C            114            ; 6th digit:
+014C EA         115       mov a, R2
+014D C4         116       swap a
+014E 540F       117       anl a, #0FH
+0150 4430       118       orl a, #'0' ; convert to ASCII
+0152 12008B     119            lcall ?WriteData
+0155            120            ; 5th digit:
+0155 EA         121       mov a, R2
+0156 540F       122       anl a, #0FH
+0158 4430       123       orl a, #'0' ; convert to ASCII
+015A 12008B     124            lcall ?WriteData
+015D            125            ; 4th digit:
+015D E9         126       mov a, R1
+015E C4         127       swap a
+015F 540F       128       anl a, #0FH
+0161 4430       129       orl a, #'0' ; convert to ASCII
+0163 12008B     130            lcall ?WriteData
+0166            131            ; 3rd digit:
+0166 E9         132       mov a, R1
+0167 540F       133       anl a, #0FH
+0169 4430       134       orl a, #'0' ; convert to ASCII
+016B 12008B     135            lcall ?WriteData
+016E            136            ; 2nd digit:
+016E E8         137       mov a, R0
+016F C4         138       swap a
+0170 540F       139       anl a, #0FH
+0172 4430       140       orl a, #'0' ; convert to ASCII
+0174 12008B     141            lcall ?WriteData
+0177            142            ; 1st digit:
+0177 E8         143       mov a, R0
+0178 540F       144       anl a, #0FH
+017A 4430       145       orl a, #'0' ; convert to ASCII
+017C 12008B     146            lcall ?WriteData
+017F            147       
+017F 22         148       ret
+0180            149   
+0180            150   ;---------------------------------;
+0180            151   ; Hardware initialization         ;
+0180            152   ;---------------------------------;
+0180            153   Initialize_All:
+0180 1200FB     154       lcall InitTimer2
+0183 120095     155       lcall LCD_4BIT ; Initialize LCD
+0186 D2AF       156       setb EA ; Enable interrrupts
+0188 22         157            ret
+0189            158   
+0189            159   ;---------------------------------;
+0189            160   ; Main program loop               ;
+0189            161   ;---------------------------------;
+0189            162   MyProgram:
+0189            163       ; Initialize the hardware:
+0189 75817F     164       mov SP, #7FH
+018C 120180     165       lcall Initialize_All
+018F            166   
+018F C0E0       167            push acc
+0191 7401       167            mov a, #1
+0193 14         167            dec a
+0194 1200CC     167            lcall ?Set_Cursor_1 ; Select column and row
+0197 D0E0       167            pop acc
+0199 C083       168            push dph
+019B C082       168            push dpl
+019D C0E0       168            push acc
+019F 9000E7     168            mov dptr, #Initial_Message
+01A2 1200BF     168            lcall ?Send_Constant_String
+01A5 D0E0       168            pop acc
+01A7 D082       168            pop dpl
+01A9 D083       168            pop dph
+01AB            169       
+01AB            170   forever:
+01AB            171       ; Measure the frequency applied to pin T2
+01AB C2CA       172       clr TR2 ; Stop counter 2
+01AD E4         173       clr a
+01AE F5CC       174       mov TL2, a
+01B0 F5CD       175       mov TH2, a
+01B2 F530       176       mov Timer2_overflow, a
+01B4 C2CF       177       clr TF2
+01B6 D2CA       178       setb TR2 ; Start counter 2
+01B8 12004C     179       lcall Wait1s ; Wait one second
+01BB C2CA       180       clr TR2 ; Stop counter 2, TH2-TL2 has the frequency
+01BD            181   
+01BD            182            ; Convert the result to BCD and display on LCD
+01BD C0E0       183            push acc
+01BF 7401       183            mov a, #1
+01C1 14         183            dec a
+01C2 1200CA     183            lcall ?Set_Cursor_2 ; Select column and row
+01C5 D0E0       183            pop acc
+01C7 12010E     184            lcall hex2bcd
+01CA 12013B     185       lcall DisplayBCD_LCD
+01CD 80DC       186       sjmp forever ; Repeat! 
+01CF            187   en
